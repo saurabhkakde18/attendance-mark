@@ -41,6 +41,23 @@ enum AbsentDeductionMode {
   }
 }
 
+/// Whether monthly PF is deducted in full on total salary or pro-rata by present days.
+enum PfDeductionBasis {
+  totalSalary('total_salary', 'On Total Monthly Salary'),
+  presentDays('present_days', 'According to Present Days in Month');
+
+  const PfDeductionBasis(this.value, this.label);
+  final String value;
+  final String label;
+
+  static PfDeductionBasis fromValue(String value) {
+    return PfDeductionBasis.values.firstWhere(
+      (m) => m.value == value,
+      orElse: () => PfDeductionBasis.totalSalary,
+    );
+  }
+}
+
 /// Organization-wide company identity, leave policy, payroll rules, and sync settings.
 class CompanySettings {
   const CompanySettings({
@@ -52,6 +69,7 @@ class CompanySettings {
     required this.paidLeavesPerMonth,
     required this.payableDaysMode,
     this.absentDeductionMode = AbsentDeductionMode.deductDirectly,
+    this.pfDeductionBasis = PfDeductionBasis.totalSalary,
     required this.defaultPtAmount,
     required this.pfEnabled,
     required this.pfRatePercent,
@@ -80,6 +98,7 @@ class CompanySettings {
   final int paidLeavesPerMonth;
   final PayableDaysMode payableDaysMode;
   final AbsentDeductionMode absentDeductionMode;
+  final PfDeductionBasis pfDeductionBasis;
   final double defaultPtAmount;
   final bool pfEnabled;
   final double pfRatePercent;
@@ -115,6 +134,7 @@ class CompanySettings {
       paidLeavesPerMonth: 4,
       payableDaysMode: PayableDaysMode.calendarDays,
       absentDeductionMode: AbsentDeductionMode.deductDirectly,
+      pfDeductionBasis: PfDeductionBasis.totalSalary,
       defaultPtAmount: 200.0,
       pfEnabled: true,
       pfRatePercent: 12.0,
@@ -142,6 +162,7 @@ class CompanySettings {
     int? paidLeavesPerMonth,
     PayableDaysMode? payableDaysMode,
     AbsentDeductionMode? absentDeductionMode,
+    PfDeductionBasis? pfDeductionBasis,
     double? defaultPtAmount,
     bool? pfEnabled,
     double? pfRatePercent,
@@ -169,6 +190,7 @@ class CompanySettings {
       paidLeavesPerMonth: paidLeavesPerMonth ?? this.paidLeavesPerMonth,
       payableDaysMode: payableDaysMode ?? this.payableDaysMode,
       absentDeductionMode: absentDeductionMode ?? this.absentDeductionMode,
+      pfDeductionBasis: pfDeductionBasis ?? this.pfDeductionBasis,
       defaultPtAmount: defaultPtAmount ?? this.defaultPtAmount,
       pfEnabled: pfEnabled ?? this.pfEnabled,
       pfRatePercent: pfRatePercent ?? this.pfRatePercent,
@@ -201,6 +223,7 @@ class CompanySettings {
       'paid_leaves_per_month': paidLeavesPerMonth,
       'payable_days_mode': payableDaysMode.value,
       'absent_deduction_mode': absentDeductionMode.value,
+      'pf_deduction_basis': pfDeductionBasis.value,
       'default_pt_amount': defaultPtAmount,
       'pf_enabled': pfEnabled ? 1 : 0,
       'pf_rate_percent': pfRatePercent,
@@ -235,6 +258,9 @@ class CompanySettings {
       ),
       absentDeductionMode: AbsentDeductionMode.fromValue(
         (map['absent_deduction_mode'] as String?) ?? 'deduct_directly',
+      ),
+      pfDeductionBasis: PfDeductionBasis.fromValue(
+        (map['pf_deduction_basis'] as String?) ?? 'total_salary',
       ),
       defaultPtAmount: ((map['default_pt_amount'] as num?) ?? 200).toDouble(),
       pfEnabled: ((map['pf_enabled'] as int?) ?? 1) == 1,

@@ -267,6 +267,24 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                   ],
                                 ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.calendar_view_month,
+                                      size: 15,
+                                      color: Colors.white.withValues(alpha: 0.8),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Month: ${AppFormatters.hoursMinutes(_viewModel.totalMonthSeconds)}',
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.88),
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
                           ],
@@ -389,11 +407,30 @@ class _HomeScreenState extends State<HomeScreen> {
                       accentColor: AppTheme.presentGreen,
                     ),
                     MetricCard(
+                      title: 'Month Hours Done',
+                      value: AppFormatters.hoursMinutes(
+                        _viewModel.totalMonthSeconds,
+                      ),
+                      subtitle: AppFormatters.monthYear(
+                        DateTime.now().year,
+                        DateTime.now().month,
+                      ),
+                      icon: Icons.schedule_outlined,
+                      accentColor: AppTheme.navySecondary,
+                    ),
+                    MetricCard(
                       title: 'Absent Days',
                       value: '${stats?.absentDays ?? 0} days',
                       subtitle: 'This month',
                       icon: Icons.event_busy_outlined,
                       accentColor: AppTheme.absentRed,
+                    ),
+                    MetricCard(
+                      title: 'Unpaid Leaves',
+                      value: '${stats?.unpaidLeaveDays ?? 0} days',
+                      subtitle: 'Beyond paid quota',
+                      icon: Icons.money_off_csred_outlined,
+                      accentColor: AppTheme.holidayOrange,
                     ),
                     MetricCard(
                       title: 'Paid Leaves Used',

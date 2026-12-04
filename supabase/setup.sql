@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.company_settings (
   paid_leaves_per_month INTEGER NOT NULL DEFAULT 4 CHECK (paid_leaves_per_month BETWEEN 0 AND 31),
   payable_days_mode TEXT NOT NULL DEFAULT 'calendar_days',
   absent_deduction_mode TEXT NOT NULL DEFAULT 'deduct_directly',
+  pf_deduction_basis TEXT NOT NULL DEFAULT 'total_salary',
   default_pt_amount DOUBLE PRECISION NOT NULL DEFAULT 200.0 CHECK (default_pt_amount >= 0),
   pf_enabled INTEGER NOT NULL DEFAULT 1 CHECK (pf_enabled IN (0, 1)),
   pf_rate_percent DOUBLE PRECISION NOT NULL DEFAULT 12.0 CHECK (pf_rate_percent >= 0),
@@ -136,6 +137,7 @@ CREATE TABLE IF NOT EXISTS public.salary_structures (
   pf_rate_percent DOUBLE PRECISION NOT NULL DEFAULT 12.0,
   pf_wage_cap DOUBLE PRECISION NOT NULL DEFAULT 15000.0,
   pf_cap_enabled INTEGER NOT NULL DEFAULT 1 CHECK (pf_cap_enabled IN (0, 1)),
+  pf_custom_amount DOUBLE PRECISION,
   bonus_enabled INTEGER NOT NULL DEFAULT 0 CHECK (bonus_enabled IN (0, 1)),
   bonus_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0,
   updated_at TEXT NOT NULL,
@@ -223,6 +225,12 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created
   ON public.audit_logs (created_at DESC);
+
+-- Idempotent column upgrades if upgrading an existing Supabase schema
+ALTER TABLE public.company_settings
+  ADD COLUMN IF NOT EXISTS pf_deduction_basis TEXT NOT NULL DEFAULT 'total_salary';
+ALTER TABLE public.salary_structures
+  ADD COLUMN IF NOT EXISTS pf_custom_amount DOUBLE PRECISION;
 
 -- Seed default singleton company settings (no dummy employees)
 INSERT INTO public.company_settings (id, company_name)

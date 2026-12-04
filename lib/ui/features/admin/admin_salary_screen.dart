@@ -96,7 +96,9 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
   Future<void> _editEmployeeSalary(Employee employee) async {
     var structure = _structures[employee.id]!;
     final basicCtrl = TextEditingController(text: '${structure.basicSalary}');
-    final hraCtrl = TextEditingController(text: '${structure.hra}');
+    final pfAmountCtrl = TextEditingController(
+      text: structure.pfAmount.toStringAsFixed(0),
+    );
     final otherCtrl =
         TextEditingController(text: '${structure.otherAllowances}');
     final ptCtrl = TextEditingController(text: '${structure.ptAmount}');
@@ -105,19 +107,21 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
     final bonusCtrl = TextEditingController(text: '${structure.bonusAmount}');
     var pfEnabled = structure.pfEnabled;
     var pfCapEnabled = structure.pfCapEnabled;
+    var pfCustomAmount = structure.pfCustomAmount;
     var bonusEnabled = structure.bonusEnabled;
     var components = [...structure.components];
 
     SalaryStructure buildDraft() {
       return structure.copyWith(
         basicSalary: double.tryParse(basicCtrl.text) ?? 0,
-        hra: double.tryParse(hraCtrl.text) ?? 0,
         otherAllowances: double.tryParse(otherCtrl.text) ?? 0,
         ptAmount: double.tryParse(ptCtrl.text) ?? 0,
         pfEnabled: pfEnabled,
         pfRatePercent: double.tryParse(pfRateCtrl.text) ?? 12,
         pfWageCap: double.tryParse(pfCapCtrl.text) ?? 15000,
         pfCapEnabled: pfCapEnabled,
+        pfCustomAmount: pfCustomAmount,
+        clearPfCustomAmount: pfCustomAmount == null,
         bonusEnabled: bonusEnabled,
         bonusAmount: double.tryParse(bonusCtrl.text) ?? 0,
         components: components,
@@ -247,7 +251,12 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
               builder: (context, scrollCtrl) {
                 return ListView(
                   controller: scrollCtrl,
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    20,
+                    20,
+                    24 + MediaQuery.of(context).padding.bottom,
+                  ),
                   children: [
                     Text(
                       'Edit Salary: ${employee.fullName} (${employee.employeeCode})',
@@ -269,14 +278,46 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                       controller: basicCtrl,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(labelText: 'Basic Salary (₹)'),
-                      onChanged: (_) => setModalState(() {}),
+                      onChanged: (_) {
+                        setModalState(() {
+                          if (pfCustomAmount == null) {
+                            pfAmountCtrl.text =
+                                buildDraft().pfAmount.toStringAsFixed(0);
+                          }
+                        });
+                      },
                     ),
                     const SizedBox(height: 10),
                     TextField(
-                      controller: hraCtrl,
+                      controller: pfAmountCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'HRA (₹)'),
-                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'PF Amount (₹)',
+                        helperText: pfCustomAmount != null
+                            ? 'Custom fixed monthly PF amount'
+                            : 'Auto-calculated (${pfRateCtrl.text}% rule) — type to override',
+                        suffixIcon: pfCustomAmount != null
+                            ? TextButton(
+                                onPressed: () {
+                                  setModalState(() {
+                                    pfCustomAmount = null;
+                                    pfEnabled = true;
+                                    pfAmountCtrl.text = buildDraft()
+                                        .pfAmount
+                                        .toStringAsFixed(0);
+                                  });
+                                },
+                                child: const Text('Auto'),
+                              )
+                            : null,
+                      ),
+                      onChanged: (val) {
+                        setModalState(() {
+                          final parsed = double.tryParse(val.trim()) ?? 0;
+                          pfCustomAmount = parsed;
+                          pfEnabled = parsed > 0;
+                        });
+                      },
                     ),
                     const SizedBox(height: 10),
                     TextField(
@@ -298,9 +339,21 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Provident Fund (PF) Enabled'),
-                      subtitle: Text('Computed PF: ${AppFormatters.currency(draft.pfAmount)}'),
+                      subtitle: Text('Monthly PF: ${AppFormatters.currency(draft.pfAmount)}'),
                       value: pfEnabled,
-                      onChanged: (v) => setModalState(() => pfEnabled = v),
+                      onChanged: (v) {
+                        setModalState(() {
+                          pfEnabled = v;
+                          if (!v) {
+                            pfCustomAmount = 0;
+                            pfAmountCtrl.text = '0';
+                          } else {
+                            pfCustomAmount = null;
+                            pfAmountCtrl.text =
+                                buildDraft().pfAmount.toStringAsFixed(0);
+                          }
+                        });
+                      },
                     ),
                     if (pfEnabled) ...[
                       Row(
@@ -310,7 +363,13 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                               controller: pfRateCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(labelText: 'PF Rate (%)'),
-                              onChanged: (_) => setModalState(() {}),
+                              onChanged: (_) {
+                                setModalState(() {
+                                  pfCustomAmount = null;
+                                  pfAmountCtrl.text =
+                                      buildDraft().pfAmount.toStringAsFixed(0);
+                                });
+                              },
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -321,7 +380,13 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                               decoration: const InputDecoration(
                                 labelText: 'Statutory Wage Cap (₹)',
                               ),
-                              onChanged: (_) => setModalState(() {}),
+                              onChanged: (_) {
+                                setModalState(() {
+                                  pfCustomAmount = null;
+                                  pfAmountCtrl.text =
+                                      buildDraft().pfAmount.toStringAsFixed(0);
+                                });
+                              },
                             ),
                           ),
                         ],
@@ -330,7 +395,14 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Apply Statutory Wage Cap (₹15,000)'),
                         value: pfCapEnabled,
-                        onChanged: (v) => setModalState(() => pfCapEnabled = v),
+                        onChanged: (v) {
+                          setModalState(() {
+                            pfCapEnabled = v;
+                            pfCustomAmount = null;
+                            pfAmountCtrl.text =
+                                buildDraft().pfAmount.toStringAsFixed(0);
+                          });
+                        },
                       ),
                     ],
                     const Divider(height: 24),
@@ -533,7 +605,7 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Absent / Unpunched Day Salary Option',
+                            'Salary & Deduction Rules',
                             style: TextStyle(fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 8),
@@ -559,6 +631,35 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                                 actor: widget.admin,
                                 updated: _settings!.copyWith(
                                   absentDeductionMode: v,
+                                ),
+                              );
+                              widget.services.notifyDataChanged();
+                              await _load();
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<PfDeductionBasis>(
+                            isExpanded: true,
+                            initialValue: _settings!.pfDeductionBasis,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'PF Deduction Rule',
+                            ),
+                            items: PfDeductionBasis.values
+                                .map(
+                                  (m) => DropdownMenuItem(
+                                    value: m,
+                                    child: Text(m.label),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) async {
+                              if (v == null) return;
+                              await widget.services.companyRepository
+                                  .updateSettings(
+                                actor: widget.admin,
+                                updated: _settings!.copyWith(
+                                  pfDeductionBasis: v,
                                 ),
                               );
                               widget.services.notifyDataChanged();
@@ -603,7 +704,7 @@ class _AdminSalaryScreenState extends State<AdminSalaryScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Gross: ${AppFormatters.currency(struct.grossSalary, showDecimals: false)} • PT: ₹${struct.ptAmount.toInt()} • PF: ₹${struct.pfAmount.toInt()} • Absent: ${est.absentDays}d (-₹${est.absentDeduction.toInt()}) • Unpaid: ${est.unpaidLeaveDays}d',
+                            'Gross: ${AppFormatters.currency(struct.grossSalary, showDecimals: false)} • Present: ${est.presentDays}d • Hours: ${AppFormatters.hoursMinutes(est.totalWorkingSeconds)}\nPT: ₹${est.ptDeduction.toInt()} • PF: ₹${est.pfDeduction.toInt()} • Absent: ${est.absentDays}d (-₹${est.absentDeduction.toInt()})',
                             style: const TextStyle(fontSize: 12.5, color: Colors.grey),
                           ),
                           const SizedBox(height: 10),

@@ -110,7 +110,16 @@ class SalaryCalculator {
         : 0.0;
 
     final ptDeduction = _round2(structure.ptAmount);
-    final pfDeduction = _round2(structure.pfAmount);
+    final basePf = _round2(structure.pfAmount);
+    final pfDeduction = switch (settings.pfDeductionBasis) {
+      PfDeductionBasis.totalSalary => basePf,
+      PfDeductionBasis.presentDays => payableDays > 0
+          ? _round2(
+              basePf *
+                  (attendanceStats.presentDays / payableDays).clamp(0.0, 1.0),
+            )
+          : 0.0,
+    };
     final otherDeductionsTotal = _round2(
       otherDeductions.fold(0.0, (sum, e) => sum + e.amount),
     );

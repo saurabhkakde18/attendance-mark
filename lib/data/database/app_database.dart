@@ -11,7 +11,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
 
   /// Opens the production SQLite database on device.
   static Future<AppDatabase> open({String? customPath}) async {
@@ -104,6 +104,14 @@ class AppDatabase {
         "ALTER TABLE company_settings ADD COLUMN supabase_bucket TEXT NOT NULL DEFAULT 'attendence-mark-files'",
       );
     }
+    if (oldVersion < 5) {
+      await db.execute(
+        "ALTER TABLE company_settings ADD COLUMN pf_deduction_basis TEXT NOT NULL DEFAULT 'total_salary'",
+      );
+      await db.execute(
+        'ALTER TABLE salary_structures ADD COLUMN pf_custom_amount REAL',
+      );
+    }
   }
 
   /// Wipes all user, attendance, leave, salary, holiday, and audit data for a clean start.
@@ -147,11 +155,13 @@ class AppDatabase {
         paid_leaves_per_month INTEGER NOT NULL DEFAULT 4,
         payable_days_mode TEXT NOT NULL DEFAULT 'calendar_days',
         absent_deduction_mode TEXT NOT NULL DEFAULT 'deduct_directly',
+        pf_deduction_basis TEXT NOT NULL DEFAULT 'total_salary',
         default_pt_amount REAL NOT NULL DEFAULT 200.0,
         pf_enabled INTEGER NOT NULL DEFAULT 1,
         pf_rate_percent REAL NOT NULL DEFAULT 12.0,
         pf_wage_cap REAL NOT NULL DEFAULT 15000.0,
         pf_cap_enabled INTEGER NOT NULL DEFAULT 1,
+        pf_custom_amount REAL,
         bonus_enabled INTEGER NOT NULL DEFAULT 0,
         default_bonus_amount REAL NOT NULL DEFAULT 0.0,
         fixed_office_timing_enabled INTEGER NOT NULL DEFAULT 0,
@@ -266,6 +276,7 @@ class AppDatabase {
         pf_rate_percent REAL NOT NULL DEFAULT 12.0,
         pf_wage_cap REAL NOT NULL DEFAULT 15000.0,
         pf_cap_enabled INTEGER NOT NULL DEFAULT 1,
+        pf_custom_amount REAL,
         bonus_enabled INTEGER NOT NULL DEFAULT 0,
         bonus_amount REAL NOT NULL DEFAULT 0.0,
         updated_at TEXT NOT NULL,

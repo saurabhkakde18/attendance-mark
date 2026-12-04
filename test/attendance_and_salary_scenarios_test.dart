@@ -633,4 +633,104 @@ void main() {
     expect(decodedEmpBody['password_salt'], isNotEmpty);
     expect(decodedEmpBody['recovery_pin_hash'], isNotEmpty);
   });
+
+  test('Monthly hours done, custom PF Amount override, PF by present days vs total salary, and PGRST204 retry', () async {
+    // 1. Admin sets custom fixed PF amount (₹1500) directly on employee salary structure
+    final struct = await salaryRepo.getSalaryStructure(
+      actor: admin,
+      employeeId: emp.id,
+    );
+    await salaryRepo.updateSalaryStructure(
+      actor: admin,
+      updated: struct.copyWith(
+        basicSalary: 20000,
+        hra: 0,
+        otherAllowances: 5000,
+        ptAmount: 200,
+        pfEnabled: true,
+        pfCustomAmount: 1500,
+      ),
+    );
+    final refreshed = await salaryRepo.getSalaryStructure(
+      actor: admin,
+      employeeId: emp.id,
+    );
+    expect(refreshed.pfCustomAmount, equals(1500.0));
+    expect(refreshed.pfAmount, equals(1500.0));
+
+    // 2. Log 10 present days (8h each -> 80h total in Nov 2026)
+    for (var day = 2; day <= 11; day++) {
+      await attendanceRepo.adminAddSession(
+        actor: admin,
+        employeeId: emp.id,
+        inTime: DateTime(2026, 11, day, 9, 0),
+        outTime: DateTime(2026, 11, day, 17, 0),
+        reason: 'Work day',
+      );
+    }
+
+    // 3. PF on Total Monthly Salary (fixed 30 days) => full ₹1500 deducted + 80h tracked
+    var settings = await companyRepo.getSettings();
+    await companyRepo.updateSettings(
+      actor: admin,
+      updated: settings.copyWith(
+        payableDaysMode: PayableDaysMode.fixed30,
+        absentDeductionMode: AbsentDeductionMode.noDeduction,
+        pfDeductionBasis: PfDeductionBasis.totalSalary,
+      ),
+    );
+    final totalBasisSlip = await salaryRepo.estimateMonthlySalary(
+      actor: admin,
+      employeeId: emp.id,
+      year: 2026,
+      month: 11,
+      referenceNow: DateTime(2026, 11, 30),
+    );
+    expect(totalBasisSlip.totalWorkingSeconds, equals(80 * 3600));
+    expect(totalBasisSlip.presentDays, equals(10));
+    expect(totalBasisSlip.pfDeduction, equals(1500.0));
+
+    // 4. PF According to Present Days in Month (10 / 30 * ₹1500 = ₹500)
+    settings = await companyRepo.getSettings();
+    await companyRepo.updateSettings(
+      actor: admin,
+      updated: settings.copyWith(
+        pfDeductionBasis: PfDeductionBasis.presentDays,
+      ),
+    );
+    final presentBasisSlip = await salaryRepo.estimateMonthlySalary(
+      actor: admin,
+      employeeId: emp.id,
+      year: 2026,
+      month: 11,
+      referenceNow: DateTime(2026, 11, 30),
+    );
+    expect(presentBasisSlip.pfDeduction, equals(500.0));
+
+    // 5. Verify SupabaseService strips unknown column on PGRST204 and retries cleanly
+    var attempts = 0;
+    final supaService = SupabaseService(
+      httpClient: MockClient((request) async {
+        attempts++;
+        final decoded = jsonDecode(request.body) as Map<String, dynamic>;
+        if (decoded.containsKey('pf_custom_amount')) {
+          return http.Response(
+            jsonEncode({
+              'code': 'PGRST204',
+              'message':
+                  "Could not find the 'pf_custom_amount' column of 'salary_structures' in the schema cache",
+            }),
+            400,
+          );
+        }
+        return http.Response('', 201);
+      }),
+    );
+    await supaService.upsertRow(
+      config: const SupabaseConfig(),
+      table: 'salary_structures',
+      payload: refreshed.toMap(),
+    );
+    expect(attempts, equals(2));
+  });
 }

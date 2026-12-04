@@ -13,6 +13,7 @@ class SalaryStructure {
     required this.pfRatePercent,
     required this.pfWageCap,
     required this.pfCapEnabled,
+    this.pfCustomAmount,
     required this.bonusEnabled,
     required this.bonusAmount,
     required this.updatedAt,
@@ -30,6 +31,7 @@ class SalaryStructure {
   final double pfRatePercent;
   final double pfWageCap;
   final bool pfCapEnabled;
+  final double? pfCustomAmount;
   final bool bonusEnabled;
   final double bonusAmount;
   final DateTime updatedAt;
@@ -60,6 +62,7 @@ class SalaryStructure {
 
   double get pfAmount {
     if (!pfEnabled) return 0.0;
+    if (pfCustomAmount != null) return pfCustomAmount!;
     return ((pfBaseWage * pfRatePercent) / 100.0).roundToDouble();
   }
 
@@ -82,6 +85,8 @@ class SalaryStructure {
     double? pfRatePercent,
     double? pfWageCap,
     bool? pfCapEnabled,
+    double? pfCustomAmount,
+    bool clearPfCustomAmount = false,
     bool? bonusEnabled,
     double? bonusAmount,
     DateTime? updatedAt,
@@ -99,6 +104,9 @@ class SalaryStructure {
       pfRatePercent: pfRatePercent ?? this.pfRatePercent,
       pfWageCap: pfWageCap ?? this.pfWageCap,
       pfCapEnabled: pfCapEnabled ?? this.pfCapEnabled,
+      pfCustomAmount: clearPfCustomAmount
+          ? null
+          : (pfCustomAmount ?? this.pfCustomAmount),
       bonusEnabled: bonusEnabled ?? this.bonusEnabled,
       bonusAmount: bonusAmount ?? this.bonusAmount,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -119,6 +127,7 @@ class SalaryStructure {
       'pf_rate_percent': pfRatePercent,
       'pf_wage_cap': pfWageCap,
       'pf_cap_enabled': pfCapEnabled ? 1 : 0,
+      'pf_custom_amount': pfCustomAmount,
       'bonus_enabled': bonusEnabled ? 1 : 0,
       'bonus_amount': bonusAmount,
       'updated_at': updatedAt.toIso8601String(),
@@ -141,6 +150,7 @@ class SalaryStructure {
       pfRatePercent: ((map['pf_rate_percent'] as num?) ?? 12.0).toDouble(),
       pfWageCap: ((map['pf_wage_cap'] as num?) ?? 15000.0).toDouble(),
       pfCapEnabled: ((map['pf_cap_enabled'] as int?) ?? 1) == 1,
+      pfCustomAmount: (map['pf_custom_amount'] as num?)?.toDouble(),
       bonusEnabled: ((map['bonus_enabled'] as int?) ?? 0) == 1,
       bonusAmount: ((map['bonus_amount'] as num?) ?? 0.0).toDouble(),
       updatedAt: DateTime.parse(map['updated_at'] as String),

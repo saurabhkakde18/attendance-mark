@@ -52,6 +52,8 @@ class HomeViewModel extends ChangeNotifier {
 
   bool get isCheckedIn => _openSession != null;
 
+  int _priorDaysMonthSeconds = 0;
+
   int get completedTodaySeconds => _todaySessions
       .where((s) => !s.isOpen)
       .fold(0, (sum, s) => sum + s.effectiveDurationSeconds(_now));
@@ -63,6 +65,8 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   int get totalTodaySeconds => completedTodaySeconds + liveSessionSeconds;
+
+  int get totalMonthSeconds => _priorDaysMonthSeconds + totalTodaySeconds;
 
   bool get isForgottenOutAlert {
     final open = _openSession;
@@ -121,6 +125,11 @@ class HomeViewModel extends ChangeNotifier {
         month: _now.month,
         referenceNow: _now,
       );
+      final todayStatsSeconds =
+          _currentMonthStats?.dailySummaries[todayKey]?.totalWorkingSeconds ?? 0;
+      _priorDaysMonthSeconds =
+          ((_currentMonthStats?.totalWorkingSeconds ?? 0) - todayStatsSeconds)
+              .clamp(0, 1 << 30);
       _estimatedCurrentSalary =
           await _services.salaryRepository.estimateMonthlySalary(
         actor: _employee,

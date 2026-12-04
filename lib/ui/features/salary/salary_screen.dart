@@ -110,6 +110,8 @@ class _SalaryScreenState extends State<SalaryScreen> {
                           runSpacing: 6,
                           children: [
                             _chip('Gross: ${AppFormatters.currency(est.grossSalary, showDecimals: false)}'),
+                            _chip('Hours: ${AppFormatters.hoursMinutes(est.totalWorkingSeconds)}'),
+                            _chip('Present: ${est.presentDays}d'),
                             _chip('PT: ${AppFormatters.currency(est.ptDeduction, showDecimals: false)}'),
                             _chip('PF: ${AppFormatters.currency(est.pfDeduction, showDecimals: false)}'),
                             if (est.unpaidLeaveDays > 0)
@@ -198,7 +200,42 @@ class _SalaryScreenState extends State<SalaryScreen> {
                             )
                           else
                             Text(
-                              'Active Policy: ${_viewModel.settings!.absentDeductionMode.label}',
+                              'Active Absent Policy: ${_viewModel.settings!.absentDeductionMode.label}',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          const SizedBox(height: 12),
+                          if (widget.employee.isAdmin)
+                            DropdownButtonFormField<PfDeductionBasis>(
+                              isExpanded: true,
+                              initialValue:
+                                  _viewModel.settings!.pfDeductionBasis,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'PF Deduction Calculation Rule',
+                              ),
+                              items: PfDeductionBasis.values
+                                  .map(
+                                    (m) => DropdownMenuItem(
+                                      value: m,
+                                      child: Text(m.label),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) async {
+                                if (v == null) return;
+                                await widget.services.companyRepository
+                                    .updateSettings(
+                                  actor: widget.employee,
+                                  updated: _viewModel.settings!.copyWith(
+                                    pfDeductionBasis: v,
+                                  ),
+                                );
+                                widget.services.notifyDataChanged();
+                              },
+                            )
+                          else
+                            Text(
+                              'Active PF Rule: ${_viewModel.settings!.pfDeductionBasis.label}',
                               style: const TextStyle(fontSize: 13),
                             ),
                         ],
@@ -221,7 +258,8 @@ class _SalaryScreenState extends State<SalaryScreen> {
                           ),
                           const SizedBox(height: 10),
                           _row('Basic Salary', AppFormatters.currency(structure.basicSalary)),
-                          _row('HRA', AppFormatters.currency(structure.hra)),
+                          if (structure.hra > 0)
+                            _row('HRA', AppFormatters.currency(structure.hra)),
                           _row('Other Allowances', AppFormatters.currency(structure.otherAllowances)),
                           ...structure.components.map(
                             (c) => _row(
@@ -238,7 +276,7 @@ class _SalaryScreenState extends State<SalaryScreen> {
                           _row('Gross Salary', AppFormatters.currency(structure.grossSalary), bold: true),
                           _row('Professional Tax (PT)', AppFormatters.currency(structure.ptAmount)),
                           _row(
-                            'Provident Fund (PF ${structure.pfRatePercent}%)',
+                            'PF Amount (${structure.pfCustomAmount != null ? 'Fixed' : '${structure.pfRatePercent}%'})',
                             structure.pfEnabled
                                 ? AppFormatters.currency(structure.pfAmount)
                                 : 'Disabled',

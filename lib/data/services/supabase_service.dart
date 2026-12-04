@@ -187,19 +187,34 @@ class SupabaseService {
     required String table,
     required Map<String, Object?> payload,
   }) async {
-    final res = await _httpClient
-        .post(
-          Uri.parse('${config.normalizedUrl}/rest/v1/$table?on_conflict=id'),
-          headers: _headers(config, extra: {
-            'Content-Type': 'application/json',
-            'Prefer': 'resolution=merge-duplicates,return=minimal',
-          }),
-          body: jsonEncode(payload),
-        )
-        .timeout(_timeout);
+    final bodyPayload = Map<String, Object?>.from(payload);
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final res = await _httpClient
+          .post(
+            Uri.parse('${config.normalizedUrl}/rest/v1/$table?on_conflict=id'),
+            headers: _headers(config, extra: {
+              'Content-Type': 'application/json',
+              'Prefer': 'resolution=merge-duplicates,return=minimal',
+            }),
+            body: jsonEncode(bodyPayload),
+          )
+          .timeout(_timeout);
 
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw _buildException(res);
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return;
+      }
+
+      final ex = _buildException(res);
+      if (ex.code == 'PGRST204') {
+        final match = RegExp(r"Could not find the '([^']+)' column")
+            .firstMatch(ex.message);
+        final missingCol = match?.group(1);
+        if (missingCol != null && bodyPayload.containsKey(missingCol)) {
+          bodyPayload.remove(missingCol);
+          continue;
+        }
+      }
+      throw ex;
     }
   }
 
