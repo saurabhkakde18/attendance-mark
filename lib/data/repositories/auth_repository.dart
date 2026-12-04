@@ -98,18 +98,43 @@ class AuthRepository {
     );
 
     await _database.db.transaction((txn) async {
+      final employeePayload = {
+        ...admin.toMap(),
+        'password_hash': AppDatabase.hashSecret(password, salt),
+        'password_salt': salt,
+        'recovery_pin_hash': AppDatabase.hashSecret(pin, salt),
+      };
       await txn.insert(
         'company_settings',
         updatedSettings.toMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      await txn.insert('employees', {
-        ...admin.toMap(),
-        'password_hash': AppDatabase.hashSecret(password, salt),
-        'password_salt': salt,
-        'recovery_pin_hash': AppDatabase.hashSecret(pin, salt),
-      });
+      await txn.insert('employees', employeePayload);
       await txn.insert('salary_structures', structure.toMap());
+      await _database.enqueueSync(
+        id: _uuid.v4(),
+        entityTable: 'company_settings',
+        entityId: '1',
+        operation: 'upsert',
+        payload: updatedSettings.toMap(),
+        executor: txn,
+      );
+      await _database.enqueueSync(
+        id: _uuid.v4(),
+        entityTable: 'employees',
+        entityId: admin.id,
+        operation: 'upsert',
+        payload: employeePayload,
+        executor: txn,
+      );
+      await _database.enqueueSync(
+        id: _uuid.v4(),
+        entityTable: 'salary_structures',
+        entityId: structure.id,
+        operation: 'upsert',
+        payload: structure.toMap(),
+        executor: txn,
+      );
     });
 
     final prefs = await SharedPreferences.getInstance();
@@ -227,17 +252,35 @@ class AuthRepository {
     final newSalt = AppDatabase.generateSalt();
     final newHash = AppDatabase.hashSecret(newPassword.trim(), newSalt);
     final newPinHash = AppDatabase.hashSecret(recoveryPin.trim(), newSalt);
-    await _database.db.update(
-      'employees',
-      {
-        'password_salt': newSalt,
-        'password_hash': newHash,
-        'recovery_pin_hash': newPinHash,
-        'updated_at': DateTime.now().toIso8601String(),
-        'sync_status': 'pending',
-      },
-      where: 'id = ?',
-      whereArgs: [employee.id],
-    );
+    await _database.db.transaction((txn) async {
+      await txn.update(
+        'employees',
+        {
+          'password_salt': newSalt,
+          'password_hash': newHash,
+          'recovery_pin_hash': newPinHash,
+          'updated_at': DateTime.now().toIso8601String(),
+          'sync_status': 'pending',
+        },
+        where: 'id = ?',
+        whereArgs: [employee.id],
+      );
+      final updatedRows = await txn.query(
+        'employees',
+        where: 'id = ?',
+        whereArgs: [employee.id],
+        limit: 1,
+      );
+      if (updatedRows.isNotEmpty) {
+        await _database.enqueueSync(
+          id: _uuid.v4(),
+          entityTable: 'employees',
+          entityId: employee.id,
+          operation: 'upsert',
+          payload: updatedRows.first,
+          executor: txn,
+        );
+      }
+    });
   }
 }

@@ -562,6 +562,21 @@ void main() {
       ),
       isTrue,
     );
+    expect(
+      recordedRequests.any(
+        (r) =>
+            r.method == 'POST' &&
+            r.url.path.endsWith('/rest/v1/audit_logs') &&
+            r.url.queryParameters['on_conflict'] == 'id',
+      ),
+      isTrue,
+    );
+    expect(
+      uploadedObjects.keys.any(
+        (k) => k.endsWith('/storage/v1/object/${SupabaseConfig.defaultBucket}/backups/latest_snapshot.json'),
+      ),
+      isTrue,
+    );
 
     final bucketPath = await mockedSync.uploadBackupToBucket(actor: admin);
     expect(bucketPath, startsWith('backups/attendence_mark_backup_'));

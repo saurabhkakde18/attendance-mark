@@ -55,6 +55,7 @@ class AuthViewModel extends ChangeNotifier {
         recoveryPin: recoveryPin,
       );
       _hasAnyUsers = true;
+      _services.notifyDataChanged();
       return true;
     } catch (e) {
       _error = e.toString();

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/database/app_database.dart';
@@ -60,6 +61,7 @@ class AppServices extends ChangeNotifier {
   void notifyDataChanged() {
     _dataRevision++;
     syncService.refreshPendingCount();
+    syncService.scheduleAutoSync();
     notifyListeners();
   }
 
@@ -79,6 +81,8 @@ class AppServices extends ChangeNotifier {
   static Future<AppServices> initialize({
     AppDatabase? customDatabase,
     bool seedSampleData = true,
+    bool? autoSync,
+    http.Client? httpClient,
   }) async {
     final db = customDatabase ?? await AppDatabase.open();
     if (seedSampleData) {
@@ -118,12 +122,17 @@ class AppServices extends ChangeNotifier {
       database: db,
       companyRepository: companyRepo,
       auditRepository: auditRepo,
+      httpClient: httpClient,
     );
 
     final notificationService = NotificationService();
     await notificationService.initialize();
 
-    final syncService = SyncService(syncRepository: syncRepo);
+    final effectiveAutoSync = autoSync ?? (customDatabase == null);
+    final syncService = SyncService(
+      syncRepository: syncRepo,
+      autoSyncEnabled: effectiveAutoSync,
+    );
     await syncService.initialize();
 
     ThemeMode initialTheme = ThemeMode.light;

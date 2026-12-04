@@ -232,6 +232,7 @@ class SyncRepository {
           {'last_synced_at': nowIso},
           where: 'id = 1',
         );
+        await _bestEffortBucketSnapshot(supabaseConfig);
       }
 
       if (failed > 0) {
@@ -415,6 +416,8 @@ class SyncRepository {
         );
       });
 
+      await _bestEffortBucketSnapshot(config);
+
       return SyncExecutionResult(
         syncedCount: pushed,
         failedCount: 0,
@@ -437,6 +440,29 @@ class SyncRepository {
         remainingPending: await getPendingCount(),
         message: 'Supabase push error: $e',
       );
+    }
+  }
+
+  Future<void> _bestEffortBucketSnapshot(SupabaseConfig config) async {
+    try {
+      final tablesData = <String, List<Map<String, Object?>>>{};
+      for (final table in _backupTables) {
+        tablesData[table] = await _database.db.query(table);
+      }
+      final jsonText = const JsonEncoder.withIndent('  ').convert({
+        'app': 'Attendence Mark',
+        'schema_version': AppDatabase.schemaVersion,
+        'exported_at': DateTime.now().toIso8601String(),
+        'tables': tablesData,
+      });
+      await _supabaseService.uploadFile(
+        config: config,
+        objectPath: 'backups/latest_snapshot.json',
+        bytes: utf8.encode(jsonText),
+        contentType: 'application/json',
+      );
+    } catch (_) {
+      // Bucket may not exist yet or device may only have partial rules; ignore silently.
     }
   }
 

@@ -40,7 +40,16 @@ class AuditRepository {
       reason: reason,
       createdAt: DateTime.now(),
     );
-    await target.insert('audit_logs', entry.toMap());
+    final entryMap = entry.toMap();
+    await target.insert('audit_logs', entryMap);
+    await _database.enqueueSync(
+      id: _uuid.v4(),
+      entityTable: 'audit_logs',
+      entityId: entry.id,
+      operation: 'upsert',
+      payload: entryMap,
+      executor: target,
+    );
   }
 
   Future<List<AuditLog>> getLogs({

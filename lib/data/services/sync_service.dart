@@ -13,12 +13,16 @@ import 'supabase_service.dart';
 
 /// Monitors network connectivity and orchestrates offline queue sync + backup file export.
 class SyncService extends ChangeNotifier {
-  SyncService({required SyncRepository syncRepository})
-      : _syncRepository = syncRepository;
+  SyncService({
+    required SyncRepository syncRepository,
+    this.autoSyncEnabled = true,
+  }) : _syncRepository = syncRepository;
 
   final SyncRepository _syncRepository;
+  final bool autoSyncEnabled;
   final Connectivity _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _subscription;
+  Timer? _debounceTimer;
 
   bool _isOnline = true;
   bool get isOnline => _isOnline;
@@ -50,6 +54,18 @@ class SyncService extends ChangeNotifier {
       _isOnline = true;
     }
     await refreshPendingCount();
+    if (autoSyncEnabled && _isOnline && _pendingCount > 0) {
+      unawaited(syncNow());
+    }
+  }
+
+  /// Debounced background sync triggered whenever app data is added or modified.
+  void scheduleAutoSync() {
+    if (!autoSyncEnabled || !_isOnline) return;
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 800), () {
+      unawaited(syncNow());
+    });
   }
 
   Future<void> refreshPendingCount() async {
@@ -202,6 +218,7 @@ class SyncService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _subscription?.cancel();
     super.dispose();
   }
