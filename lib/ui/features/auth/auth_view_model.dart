@@ -29,7 +29,32 @@ class AuthViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       _hasAnyUsers = await _services.authRepository.hasAnyUsers();
+      if (!_hasAnyUsers &&
+          _services.syncService.autoSyncEnabled &&
+          _services.syncService.isOnline) {
+        try {
+          await _services.syncService.pullAndSyncSupabase();
+          _hasAnyUsers = await _services.authRepository.hasAnyUsers();
+        } catch (_) {}
+      }
       _currentUser = await _services.authRepository.restoreSession();
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Pulls employees and organization data from Supabase before login/setup.
+  Future<String> pullFromSupabaseAndRefresh() async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await _services.syncService.pullAndSyncSupabase();
+      _hasAnyUsers = await _services.authRepository.hasAnyUsers();
+      _services.notifyDataChanged();
+      return res.message;
+    } catch (e) {
+      return 'Supabase sync failed: $e';
     } finally {
       _isLoading = false;
       notifyListeners();

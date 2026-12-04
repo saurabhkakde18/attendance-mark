@@ -162,6 +162,26 @@ class _LoginScreenState extends State<LoginScreen> {
                               : _buildLoginForm(),
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        onPressed: widget.authViewModel.isLoading
+                            ? null
+                            : () async {
+                                final msg = await widget.authViewModel
+                                    .pullFromSupabaseAndRefresh();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(msg)),
+                                  );
+                                }
+                              },
+                        icon: const Icon(Icons.cloud_download_outlined),
+                        label: Text(
+                          needsInitialSetup
+                              ? 'Already have data? Restore from Supabase'
+                              : 'Sync Employees & Data from Supabase',
+                        ),
+                      ),
                     ],
                   ),
                 ),

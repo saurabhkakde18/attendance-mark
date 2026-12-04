@@ -493,6 +493,14 @@ class AttendanceRepository {
         reason: reason.trim(),
         executor: txn,
       );
+      await _database.enqueueSync(
+        id: _uuid.v4(),
+        entityTable: 'attendance_day_overrides',
+        entityId: id,
+        operation: 'upsert',
+        payload: newVal,
+        executor: txn,
+      );
     });
   }
 
@@ -525,6 +533,14 @@ class AttendanceRepository {
         summary: 'Cleared manual day status override on $dateKey for $employeeId',
         oldValue: existingRows.first,
         reason: reason.trim().isEmpty ? 'Reverted to automatic status' : reason.trim(),
+        executor: txn,
+      );
+      await _database.enqueueSync(
+        id: _uuid.v4(),
+        entityTable: 'attendance_day_overrides',
+        entityId: existingRows.first['id'] as String,
+        operation: 'delete',
+        payload: {'id': existingRows.first['id']},
         executor: txn,
       );
     });
