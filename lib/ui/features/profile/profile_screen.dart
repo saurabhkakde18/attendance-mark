@@ -109,14 +109,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context: context,
       isScrollControlled: true,
       builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-          ),
-          child: SingleChildScrollView(
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -140,7 +142,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   controller: emailCtrl,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
-                    labelText: 'Email Address (Manual Entry)',
+                    labelText: 'Email Address (Optional)',
                     hintText: 'name@company.com',
                     prefixIcon: Icon(Icons.email_outlined),
                   ),
@@ -151,7 +153,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   controller: phoneCtrl,
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
-                    labelText: 'Phone Number (Manual Entry)',
+                    labelText: 'Phone Number (Optional)',
                     hintText: '+91 98765 43210',
                     prefixIcon: Icon(Icons.phone_outlined),
                   ),
@@ -162,7 +164,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   controller: addressCtrl,
                   maxLines: 2,
                   decoration: const InputDecoration(
-                    labelText: 'Home Address (Manual Entry)',
+                    labelText: 'Home Address (Optional)',
                     hintText: 'Enter street, city, state, PIN',
                     prefixIcon: Icon(Icons.home_outlined),
                   ),
@@ -238,6 +240,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ),
+        ),
         );
       },
     );

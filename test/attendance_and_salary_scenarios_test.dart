@@ -601,5 +601,36 @@ void main() {
     expect(pullRes.failedCount, equals(0));
     final holidays = await companyRepo.getHolidays();
     expect(holidays.any((h) => h.title == 'Gandhi Jayanti'), isTrue);
+
+    // Creating employee with empty email, phone, and address works cleanly and queues password hashes for Supabase.
+    final nextCode = await employeeRepo.suggestNextEmployeeCode();
+    expect(nextCode, equals('EMP901'));
+    final mangesh = await employeeRepo.createEmployee(
+      actor: admin,
+      employeeCode: nextCode,
+      fullName: 'Mangesh',
+      email: '',
+      phone: '',
+      address: '',
+      department: 'General',
+      designation: 'Staff',
+      role: UserRole.employee,
+      password: 'emp123',
+      basicSalary: 18000,
+      hra: 0,
+      otherAllowances: 0,
+    );
+    expect(mangesh.email, isEmpty);
+    expect(mangesh.phone, isEmpty);
+    expect(mangesh.address, isEmpty);
+    final pendingAfterCreate = await mockedSync.syncPending(isOnline: true);
+    expect(pendingAfterCreate.failedCount, equals(0));
+    final empPost = recordedRequests.lastWhere(
+      (r) => r.method == 'POST' && r.url.path.endsWith('/rest/v1/employees'),
+    );
+    final decodedEmpBody = jsonDecode(empPost.body) as Map<String, dynamic>;
+    expect(decodedEmpBody['password_hash'], isNotEmpty);
+    expect(decodedEmpBody['password_salt'], isNotEmpty);
+    expect(decodedEmpBody['recovery_pin_hash'], isNotEmpty);
   });
 }

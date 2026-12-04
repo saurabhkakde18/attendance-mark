@@ -55,7 +55,11 @@ class _AdminEmployeesScreenState extends State<AdminEmployeesScreen> {
   }
 
   Future<void> _openEditor({Employee? existing}) async {
-    final codeCtrl = TextEditingController(text: existing?.employeeCode ?? '');
+    final suggestedCode = existing == null
+        ? await widget.services.employeeRepository.suggestNextEmployeeCode()
+        : existing.employeeCode;
+    if (!mounted) return;
+    final codeCtrl = TextEditingController(text: suggestedCode);
     final nameCtrl = TextEditingController(text: existing?.fullName ?? '');
     final emailCtrl = TextEditingController(text: existing?.email ?? '');
     final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
@@ -64,9 +68,15 @@ class _AdminEmployeesScreenState extends State<AdminEmployeesScreen> {
     final desigCtrl = TextEditingController(text: existing?.designation ?? 'Staff');
     final passCtrl = TextEditingController(text: existing == null ? 'emp123' : '');
     final basicCtrl = TextEditingController(text: '25000');
-    final hraCtrl = TextEditingController(text: '10000');
-    final otherCtrl = TextEditingController(text: '5000');
+    final hraCtrl = TextEditingController(text: '0');
+    final otherCtrl = TextEditingController(text: '0');
     var role = existing?.role ?? UserRole.employee;
+    var saving = false;
+    String? modalError;
+    final hasContactDetails = existing != null &&
+        (existing.email.isNotEmpty ||
+            existing.phone.isNotEmpty ||
+            existing.address.isNotEmpty);
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -74,178 +84,259 @@ class _AdminEmployeesScreenState extends State<AdminEmployeesScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      existing == null ? 'Add New Employee' : 'Edit Employee',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: codeCtrl,
-                      enabled: existing == null,
-                      decoration: const InputDecoration(labelText: 'Employee ID (e.g. EMP005)'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: nameCtrl,
-                      decoration: const InputDecoration(labelText: 'Full Name'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: emailCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Email (Optional)',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: phoneCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Phone (Optional)',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: addressCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Address (Optional)',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: deptCtrl,
-                            decoration: const InputDecoration(labelText: 'Department'),
-                          ),
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 20,
+                  bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        existing == null ? 'Add New Employee' : 'Edit Employee',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: desigCtrl,
-                            decoration: const InputDecoration(labelText: 'Designation'),
-                          ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Only Employee ID, Full Name & Password are required. Email, Phone & Address are optional.',
+                        style: TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: codeCtrl,
+                        enabled: existing == null,
+                        decoration: const InputDecoration(
+                          labelText: 'Employee ID * (e.g. EMP001)',
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<UserRole>(
-                      initialValue: role,
-                      decoration: const InputDecoration(labelText: 'Role'),
-                      items: UserRole.values
-                          .map((r) => DropdownMenuItem(
-                                value: r,
-                                child: Text(r.value.toUpperCase()),
-                              ))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setModalState(() => role = v);
-                      },
-                    ),
-                    if (existing == null) ...[
+                      ),
                       const SizedBox(height: 10),
                       TextField(
-                        controller: passCtrl,
-                        decoration: const InputDecoration(labelText: 'Initial Password'),
+                        controller: nameCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Full Name *',
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: TextField(
-                              controller: basicCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Basic (₹)'),
+                              controller: deptCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Department',
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: TextField(
-                              controller: hraCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'HRA (₹)'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: otherCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Other (₹)'),
+                              controller: desigCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Designation',
+                              ),
                             ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<UserRole>(
+                        initialValue: role,
+                        decoration: const InputDecoration(labelText: 'Role'),
+                        items: UserRole.values
+                            .map((r) => DropdownMenuItem(
+                                  value: r,
+                                  child: Text(r.value.toUpperCase()),
+                                ))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => role = v);
+                        },
+                      ),
+                      if (existing == null) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: passCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Initial Password * (min 6 chars)',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: basicCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Basic (₹)',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: hraCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'HRA (₹)',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: otherCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Other (₹)',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Theme(
+                        data: Theme.of(context)
+                            .copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          initiallyExpanded: hasContactDetails,
+                          title: const Text(
+                            'Optional Contact Details (Email, Phone, Address)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          children: [
+                            const SizedBox(height: 4),
+                            TextField(
+                              controller: emailCtrl,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: const InputDecoration(
+                                labelText: 'Email (Optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: phoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                labelText: 'Phone (Optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: addressCtrl,
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                labelText: 'Address (Optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                          ],
+                        ),
+                      ),
+                      if (modalError != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppTheme.absentRed.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppTheme.absentRed),
+                          ),
+                          child: Text(
+                            modalError!,
+                            style: const TextStyle(
+                              color: AppTheme.absentRed,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      ElevatedButton(
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                setModalState(() {
+                                  saving = true;
+                                  modalError = null;
+                                });
+                                try {
+                                  if (existing == null) {
+                                    await widget.services.employeeRepository
+                                        .createEmployee(
+                                      actor: widget.admin,
+                                      employeeCode: codeCtrl.text,
+                                      fullName: nameCtrl.text,
+                                      email: emailCtrl.text,
+                                      phone: phoneCtrl.text,
+                                      address: addressCtrl.text,
+                                      department: deptCtrl.text,
+                                      designation: desigCtrl.text,
+                                      role: role,
+                                      password: passCtrl.text,
+                                      basicSalary: double.tryParse(
+                                            basicCtrl.text.trim(),
+                                          ) ??
+                                          0,
+                                      hra: double.tryParse(
+                                            hraCtrl.text.trim(),
+                                          ) ??
+                                          0,
+                                      otherAllowances: double.tryParse(
+                                            otherCtrl.text.trim(),
+                                          ) ??
+                                          0,
+                                    );
+                                  } else {
+                                    await widget.services.employeeRepository
+                                        .updateEmployee(
+                                      actor: widget.admin,
+                                      updated: existing.copyWith(
+                                        fullName: nameCtrl.text.trim(),
+                                        email: emailCtrl.text.trim(),
+                                        phone: phoneCtrl.text.trim(),
+                                        address: addressCtrl.text.trim(),
+                                        department: deptCtrl.text.trim(),
+                                        designation: desigCtrl.text.trim(),
+                                        role: role,
+                                      ),
+                                    );
+                                  }
+                                  widget.services.notifyDataChanged();
+                                  if (context.mounted) {
+                                    Navigator.pop(context, true);
+                                  }
+                                } catch (e) {
+                                  setModalState(() {
+                                    saving = false;
+                                    modalError = e
+                                        .toString()
+                                        .replaceFirst('ValidationException: ', '');
+                                  });
+                                }
+                              },
+                        child: Text(
+                          existing == null ? 'Create Employee' : 'Save Changes',
+                        ),
+                      ),
                     ],
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () async {
-                        try {
-                          if (existing == null) {
-                            await widget.services.employeeRepository
-                                .createEmployee(
-                              actor: widget.admin,
-                              employeeCode: codeCtrl.text,
-                              fullName: nameCtrl.text,
-                              email: emailCtrl.text,
-                              phone: phoneCtrl.text,
-                              address: addressCtrl.text,
-                              department: deptCtrl.text,
-                              designation: desigCtrl.text,
-                              role: role,
-                              password: passCtrl.text,
-                              basicSalary:
-                                  double.tryParse(basicCtrl.text) ?? 25000,
-                              hra: double.tryParse(hraCtrl.text) ?? 10000,
-                              otherAllowances:
-                                  double.tryParse(otherCtrl.text) ?? 5000,
-                            );
-                          } else {
-                            await widget.services.employeeRepository
-                                .updateEmployee(
-                              actor: widget.admin,
-                              updated: existing.copyWith(
-                                fullName: nameCtrl.text.trim(),
-                                email: emailCtrl.text.trim(),
-                                phone: phoneCtrl.text.trim(),
-                                address: addressCtrl.text.trim(),
-                                department: deptCtrl.text.trim(),
-                                designation: desigCtrl.text.trim(),
-                                role: role,
-                              ),
-                            );
-                          }
-                          widget.services.notifyDataChanged();
-                          if (context.mounted) Navigator.pop(context, true);
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(e.toString()),
-                                backgroundColor: AppTheme.absentRed,
-                              ),
-                            );
-                          }
-                        }
-                      },
-                      child: Text(existing == null ? 'Create Employee' : 'Save Changes'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             );
@@ -256,6 +347,18 @@ class _AdminEmployeesScreenState extends State<AdminEmployeesScreen> {
 
     if (saved == true) {
       await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              existing == null
+                  ? 'Employee saved and queued for Supabase sync.'
+                  : 'Employee updated and queued for Supabase sync.',
+            ),
+            backgroundColor: AppTheme.presentGreen,
+          ),
+        );
+      }
     }
   }
 

@@ -84,6 +84,25 @@ class EmployeeRepository {
     return rows.map((r) => r['department'] as String).toList();
   }
 
+  /// Suggests the next available sequential code such as EMP001, EMP002, etc.
+  Future<String> suggestNextEmployeeCode() async {
+    final rows = await _database.db.query(
+      'employees',
+      columns: ['employee_code'],
+    );
+    var maxNum = 0;
+    final pattern = RegExp(r'^EMP(\d+)$', caseSensitive: false);
+    for (final row in rows) {
+      final code = (row['employee_code'] as String?) ?? '';
+      final match = pattern.firstMatch(code.trim());
+      if (match != null) {
+        final numVal = int.tryParse(match.group(1) ?? '') ?? 0;
+        if (numVal > maxNum) maxNum = numVal;
+      }
+    }
+    return 'EMP${(maxNum + 1).toString().padLeft(3, '0')}';
+  }
+
   Future<Employee> createEmployee({
     required Employee actor,
     required String employeeCode,
@@ -168,13 +187,15 @@ class EmployeeRepository {
       updatedAt: now,
     );
 
+    final empRow = <String, Object?>{
+      ...employee.toMap(),
+      'password_hash': passwordHash,
+      'password_salt': salt,
+      'recovery_pin_hash': pinHash,
+    };
+
     await _database.db.transaction((txn) async {
-      await txn.insert('employees', {
-        ...employee.toMap(),
-        'password_hash': passwordHash,
-        'password_salt': salt,
-        'recovery_pin_hash': pinHash,
-      });
+      await txn.insert('employees', empRow);
       await txn.insert('salary_structures', structure.toMap());
       await _auditRepository.logAction(
         actor: actor,
@@ -190,7 +211,15 @@ class EmployeeRepository {
         entityTable: 'employees',
         entityId: id,
         operation: 'upsert',
-        payload: employee.toMap(),
+        payload: empRow,
+        executor: txn,
+      );
+      await _database.enqueueSync(
+        id: _uuid.v4(),
+        entityTable: 'salary_structures',
+        entityId: structure.id,
+        operation: 'upsert',
+        payload: structure.toMap(),
         executor: txn,
       );
     });
@@ -246,12 +275,18 @@ class EmployeeRepository {
           executor: txn,
         );
       }
+      final updatedRows = await txn.query(
+        'employees',
+        where: 'id = ?',
+        whereArgs: [effective.id],
+        limit: 1,
+      );
       await _database.enqueueSync(
         id: _uuid.v4(),
         entityTable: 'employees',
         entityId: effective.id,
         operation: 'upsert',
-        payload: effective.toMap(),
+        payload: updatedRows.isNotEmpty ? updatedRows.first : effective.toMap(),
         executor: txn,
       );
     });
@@ -300,6 +335,22 @@ class EmployeeRepository {
         newValue: {'is_active': isActive},
         executor: txn,
       );
+      final updatedRows = await txn.query(
+        'employees',
+        where: 'id = ?',
+        whereArgs: [employeeId],
+        limit: 1,
+      );
+      if (updatedRows.isNotEmpty) {
+        await _database.enqueueSync(
+          id: _uuid.v4(),
+          entityTable: 'employees',
+          entityId: employeeId,
+          operation: 'upsert',
+          payload: updatedRows.first,
+          executor: txn,
+        );
+      }
     });
   }
 
