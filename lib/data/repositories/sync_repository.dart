@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
@@ -9,6 +10,7 @@ import '../database/app_database.dart';
 import 'access_control.dart';
 import 'audit_repository.dart';
 import 'company_repository.dart';
+import '../services/supabase_service.dart';
 
 /// Result returned after a sync attempt.
 class SyncExecutionResult {
@@ -25,25 +27,41 @@ class SyncExecutionResult {
   final String message;
 }
 
-/// Manages offline sync queue processing and full database JSON backup/restore.
+/// Manages offline sync queue processing, Supabase REST + Storage sync, and JSON backup/restore.
 class SyncRepository {
   SyncRepository({
     required AppDatabase database,
     required CompanyRepository companyRepository,
     required AuditRepository auditRepository,
     http.Client? httpClient,
+    SupabaseService? supabaseService,
   })  : _database = database,
         _companyRepository = companyRepository,
         _auditRepository = auditRepository,
-        _httpClient = httpClient ?? http.Client();
+        _httpClient = httpClient ?? http.Client(),
+        _supabaseService =
+            supabaseService ?? SupabaseService(httpClient: httpClient);
 
   final AppDatabase _database;
   final CompanyRepository _companyRepository;
   final AuditRepository _auditRepository;
   final http.Client _httpClient;
+  final SupabaseService _supabaseService;
 
   static const _backupTables = [
     'company_settings',
+    'employees',
+    'holidays',
+    'salary_structures',
+    'salary_components',
+    'attendance_sessions',
+    'attendance_day_overrides',
+    'leave_requests',
+    'salary_slips',
+    'audit_logs',
+  ];
+
+  static const _tablesWithSyncStatus = {
     'employees',
     'attendance_sessions',
     'attendance_day_overrides',
@@ -52,8 +70,29 @@ class SyncRepository {
     'salary_components',
     'salary_slips',
     'holidays',
-    'audit_logs',
-  ];
+  };
+
+  static int _tablePriority(String table) {
+    switch (table) {
+      case 'company_settings':
+        return 0;
+      case 'employees':
+        return 1;
+      case 'holidays':
+        return 2;
+      case 'salary_structures':
+        return 3;
+      case 'salary_components':
+        return 4;
+      case 'attendance_sessions':
+      case 'attendance_day_overrides':
+      case 'leave_requests':
+      case 'salary_slips':
+        return 5;
+      default:
+        return 6;
+    }
+  }
 
   Future<int> getPendingCount() async {
     final res = await _database.db.rawQuery(
@@ -71,9 +110,15 @@ class SyncRepository {
     return rows.map(SyncRecord.fromMap).toList();
   }
 
+  /// Checks whether the configured Supabase tables and Storage bucket are reachable.
+  Future<SupabaseConnectionStatus> testSupabaseConnection() async {
+    final settings = await _companyRepository.getSettings();
+    return _supabaseService.testConnection(settings.supabaseConfig);
+  }
+
   /// Synchronizes pending offline records when connected to the network.
-  /// If a remote REST endpoint is configured in [CompanySettings.syncEndpoint],
-  /// records are POSTed to it; otherwise local sync state is reconciled cleanly.
+  /// Uses Supabase REST API when configured, or falls back to a custom webhook
+  /// or local mirror reconciliation.
   Future<SyncExecutionResult> syncPending({
     required bool isOnline,
   }) async {
@@ -98,10 +143,118 @@ class SyncRepository {
     }
 
     final settings = await _companyRepository.getSettings();
+    final supabaseConfig = settings.supabaseConfig;
     final endpoint = settings.syncEndpoint.trim();
+    final nowIso = DateTime.now().toIso8601String();
+
+    if (supabaseConfig.isConfigured) {
+      final ordered = [...pending]..sort((a, b) {
+          if (a.entityTable == b.entityTable && a.entityId == b.entityId) {
+            return a.createdAt.compareTo(b.createdAt);
+          }
+          final pCmp = _tablePriority(a.entityTable)
+              .compareTo(_tablePriority(b.entityTable));
+          if (pCmp != 0) return pCmp;
+          return a.createdAt.compareTo(b.createdAt);
+        });
+
+      var synced = 0;
+      var failed = 0;
+      var missingSchema = false;
+      String? firstError;
+
+      for (final rec in ordered) {
+        try {
+          if (_backupTables.contains(rec.entityTable)) {
+            if (rec.operation == 'delete') {
+              await _supabaseService.deleteRow(
+                config: supabaseConfig,
+                table: rec.entityTable,
+                id: rec.entityId,
+              );
+            } else {
+              final decoded = jsonDecode(rec.payloadJson);
+              if (decoded is! Map<String, dynamic>) {
+                throw const FormatException('Invalid sync payload JSON.');
+              }
+              final payload = Map<String, Object?>.from(decoded);
+              if (_tablesWithSyncStatus.contains(rec.entityTable)) {
+                payload['sync_status'] = 'synced';
+              }
+              await _supabaseService.upsertRow(
+                config: supabaseConfig,
+                table: rec.entityTable,
+                payload: payload,
+              );
+            }
+          }
+
+          await _database.db.transaction((txn) async {
+            await txn.update(
+              'sync_queue',
+              {'status': 'synced', 'synced_at': nowIso, 'last_error': null},
+              where: 'id = ?',
+              whereArgs: [rec.id],
+            );
+            if (rec.operation != 'delete' &&
+                _tablesWithSyncStatus.contains(rec.entityTable)) {
+              await txn.update(
+                rec.entityTable,
+                {'sync_status': 'synced'},
+                where: 'id = ?',
+                whereArgs: [rec.entityId],
+              );
+            }
+          });
+          synced++;
+        } catch (e) {
+          failed++;
+          firstError ??= e.toString();
+          if (e is SupabaseException && e.isMissingTable) {
+            missingSchema = true;
+          }
+          await _database.db.update(
+            'sync_queue',
+            {
+              'status': 'failed',
+              'attempts': rec.attempts + 1,
+              'last_error': e.toString(),
+            },
+            where: 'id = ?',
+            whereArgs: [rec.id],
+          );
+        }
+      }
+
+      if (synced > 0) {
+        await _database.db.update(
+          'company_settings',
+          {'last_synced_at': nowIso},
+          where: 'id = 1',
+        );
+      }
+
+      if (failed > 0) {
+        return SyncExecutionResult(
+          syncedCount: synced,
+          failedCount: failed,
+          remainingPending: failed,
+          message: missingSchema
+              ? 'Supabase tables missing — run supabase/setup.sql in Supabase SQL Editor. ($failed record(s) queued)'
+              : 'Synced $synced to Supabase; $failed failed ($firstError).',
+        );
+      }
+
+      return SyncExecutionResult(
+        syncedCount: synced,
+        failedCount: 0,
+        remainingPending: 0,
+        message: 'Synced $synced record(s) to Supabase.',
+      );
+    }
+
     var synced = 0;
     var failed = 0;
-    final nowIso = DateTime.now().toIso8601String();
 
     if (endpoint.isNotEmpty) {
       try {
@@ -174,9 +327,7 @@ class SyncRepository {
           whereArgs: [rec.id],
         );
         if (rec.operation != 'delete' &&
-            _backupTables.contains(rec.entityTable) &&
-            rec.entityTable != 'company_settings' &&
-            rec.entityTable != 'audit_logs') {
+            _tablesWithSyncStatus.contains(rec.entityTable)) {
           await txn.update(
             rec.entityTable,
             {'sync_status': 'synced'},
@@ -200,6 +351,247 @@ class SyncRepository {
       message: endpoint.isEmpty
           ? 'Synced $synced queued record(s) to local cloud mirror.'
           : 'Synced $synced record(s) to remote server.',
+    );
+  }
+
+  /// Pushes all local rows across all tables up to Supabase (`on_conflict=id`).
+  /// Useful for initial seed push after creating Supabase tables.
+  Future<SyncExecutionResult> pushAllLocalToSupabase({
+    required bool isOnline,
+  }) async {
+    if (!isOnline) {
+      return const SyncExecutionResult(
+        syncedCount: 0,
+        failedCount: 0,
+        remainingPending: 0,
+        message: 'Offline mode: connect to the internet to push to Supabase.',
+      );
+    }
+
+    final settings = await _companyRepository.getSettings();
+    final config = settings.supabaseConfig;
+    if (!config.isConfigured) {
+      return const SyncExecutionResult(
+        syncedCount: 0,
+        failedCount: 0,
+        remainingPending: 0,
+        message: 'Supabase URL and Publishable Key are not configured.',
+      );
+    }
+
+    final nowIso = DateTime.now().toIso8601String();
+    var pushed = 0;
+
+    try {
+      for (final table in _backupTables) {
+        final rows = await _database.db.query(table);
+        for (final row in rows) {
+          final payload = Map<String, Object?>.from(row);
+          if (_tablesWithSyncStatus.contains(table)) {
+            payload['sync_status'] = 'synced';
+          }
+          await _supabaseService.upsertRow(
+            config: config,
+            table: table,
+            payload: payload,
+          );
+          pushed++;
+        }
+      }
+
+      await _database.db.transaction((txn) async {
+        await txn.update(
+          'sync_queue',
+          {'status': 'synced', 'synced_at': nowIso, 'last_error': null},
+          where: "status != 'synced'",
+        );
+        for (final table in _tablesWithSyncStatus) {
+          await txn.update(table, {'sync_status': 'synced'});
+        }
+        await txn.update(
+          'company_settings',
+          {'last_synced_at': nowIso},
+          where: 'id = 1',
+        );
+      });
+
+      return SyncExecutionResult(
+        syncedCount: pushed,
+        failedCount: 0,
+        remainingPending: 0,
+        message: 'Uploaded $pushed total record(s) to Supabase.',
+      );
+    } on SupabaseException catch (e) {
+      return SyncExecutionResult(
+        syncedCount: pushed,
+        failedCount: 1,
+        remainingPending: await getPendingCount(),
+        message: e.isMissingTable
+            ? 'Supabase tables missing — run supabase/setup.sql in Supabase SQL Editor first.'
+            : 'Supabase push error: ${e.message}',
+      );
+    } catch (e) {
+      return SyncExecutionResult(
+        syncedCount: pushed,
+        failedCount: 1,
+        remainingPending: await getPendingCount(),
+        message: 'Supabase push error: $e',
+      );
+    }
+  }
+
+  /// Pushes pending changes first, then pulls remote Supabase rows into SQLite.
+  Future<SyncExecutionResult> pullFromSupabase({
+    required bool isOnline,
+  }) async {
+    if (!isOnline) {
+      return SyncExecutionResult(
+        syncedCount: 0,
+        failedCount: 0,
+        remainingPending: await getPendingCount(),
+        message: 'Offline mode: cannot pull from Supabase.',
+      );
+    }
+
+    final pushResult = await syncPending(isOnline: true);
+    if (pushResult.failedCount > 0) {
+      return pushResult;
+    }
+
+    final settings = await _companyRepository.getSettings();
+    final config = settings.supabaseConfig;
+    if (!config.isConfigured) {
+      return const SyncExecutionResult(
+        syncedCount: 0,
+        failedCount: 0,
+        remainingPending: 0,
+        message: 'Supabase is not configured.',
+      );
+    }
+
+    final pulledByTable = <String, List<Map<String, dynamic>>>{};
+    try {
+      for (final table in _backupTables) {
+        pulledByTable[table] = await _supabaseService.fetchTable(
+          config: config,
+          table: table,
+        );
+      }
+    } on SupabaseException catch (e) {
+      return SyncExecutionResult(
+        syncedCount: pushResult.syncedCount,
+        failedCount: 1,
+        remainingPending: await getPendingCount(),
+        message: e.isMissingTable
+            ? 'Supabase tables missing — run supabase/setup.sql in Supabase SQL Editor.'
+            : 'Supabase pull error: ${e.message}',
+      );
+    } catch (e) {
+      return SyncExecutionResult(
+        syncedCount: pushResult.syncedCount,
+        failedCount: 1,
+        remainingPending: await getPendingCount(),
+        message: 'Supabase pull error: $e',
+      );
+    }
+
+    var upserted = 0;
+    final nowIso = DateTime.now().toIso8601String();
+    await _database.db.transaction((txn) async {
+      for (final table in _backupTables) {
+        final rows = pulledByTable[table] ?? const [];
+        for (final row in rows) {
+          final clean = Map<String, Object?>.from(row);
+          if (table == 'company_settings') {
+            clean['supabase_url'] ??= config.url;
+            clean['supabase_anon_key'] ??= config.publishableKey;
+            clean['supabase_bucket'] ??= config.bucketName;
+            clean['last_synced_at'] = nowIso;
+          }
+          await txn.insert(
+            table,
+            clean,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          upserted++;
+        }
+      }
+    });
+
+    return SyncExecutionResult(
+      syncedCount: pushResult.syncedCount + upserted,
+      failedCount: 0,
+      remainingPending: 0,
+      message:
+          'Bidirectional sync complete: pushed ${pushResult.syncedCount}, pulled $upserted record(s) from Supabase.',
+    );
+  }
+
+  /// Uploads raw file bytes to the configured Supabase Storage bucket.
+  Future<String> uploadFileToBucket({
+    required String objectPath,
+    required List<int> bytes,
+    required String contentType,
+  }) async {
+    final settings = await _companyRepository.getSettings();
+    final config = settings.supabaseConfig;
+    if (!config.isConfigured) {
+      throw const SupabaseException(
+        statusCode: 400,
+        message: 'Supabase credentials are not configured.',
+      );
+    }
+    return _supabaseService.uploadFile(
+      config: config,
+      objectPath: objectPath,
+      bytes: bytes,
+      contentType: contentType,
+    );
+  }
+
+  /// Downloads file bytes from the configured Supabase Storage bucket.
+  Future<Uint8List> downloadFileFromBucket({required String objectPath}) async {
+    final settings = await _companyRepository.getSettings();
+    return _supabaseService.downloadFile(
+      config: settings.supabaseConfig,
+      objectPath: objectPath,
+    );
+  }
+
+  /// Lists object keys under [prefix] inside the configured Supabase Storage bucket.
+  Future<List<String>> listBucketFiles({String prefix = ''}) async {
+    final settings = await _companyRepository.getSettings();
+    return _supabaseService.listFiles(
+      config: settings.supabaseConfig,
+      prefix: prefix,
+    );
+  }
+
+  /// Exports full DB JSON and uploads it under `backups/` in Supabase Storage.
+  Future<String> uploadBackupToBucket({required Employee actor}) async {
+    final jsonText = await exportBackupJson(actor: actor);
+    final ts = DateTime.now()
+        .toIso8601String()
+        .replaceAll(':', '-')
+        .substring(0, 19);
+    final objectPath = 'backups/attendence_mark_backup_$ts.json';
+    return uploadFileToBucket(
+      objectPath: objectPath,
+      bytes: utf8.encode(jsonText),
+      contentType: 'application/json',
+    );
+  }
+
+  /// Downloads a JSON backup from Supabase Storage bucket and restores it (Admin only).
+  Future<int> restoreBackupFromBucket({
+    required Employee actor,
+    required String objectPath,
+  }) async {
+    AccessControlGuard.requireAdmin(actor);
+    final bytes = await downloadFileFromBucket(objectPath: objectPath);
+    return restoreBackupJson(
+      actor: actor,
+      jsonContent: utf8.decode(bytes),
     );
   }
 

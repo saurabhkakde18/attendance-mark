@@ -60,14 +60,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!await photosDir.exists()) {
       await photosDir.create(recursive: true);
     }
+    final ext = p.extension(picked.path).toLowerCase();
     final dest = File(
-      p.join(photosDir.path, '${user.id}${p.extension(picked.path)}'),
+      p.join(photosDir.path, '${user.id}$ext'),
     );
     await File(picked.path).copy(dest.path);
 
     await widget.services.employeeRepository.updateEmployee(
       actor: user,
       updated: user.copyWith(photoPath: dest.path),
+    );
+    final mime = ext == '.png'
+        ? 'image/png'
+        : (ext == '.webp' ? 'image/webp' : 'image/jpeg');
+    await widget.services.syncService.tryBestEffortBucketUpload(
+      objectPath: 'profile-photos/${user.id}$ext',
+      bytes: await dest.readAsBytes(),
+      contentType: mime,
     );
     await widget.authViewModel.refreshCurrentUser();
     widget.services.notifyDataChanged();
@@ -293,6 +302,91 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Restore failed: $e'),
+            backgroundColor: AppTheme.absentRed,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _uploadBackupToBucket() async {
+    final user = widget.authViewModel.currentUser;
+    if (user == null) return;
+    try {
+      final path = await widget.services.syncService.uploadBackupToBucket(
+        actor: user,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Uploaded backup to Supabase bucket: $path'),
+            backgroundColor: AppTheme.presentGreen,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Supabase bucket backup failed: $e'),
+            backgroundColor: AppTheme.absentRed,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _restoreFromBucket() async {
+    final user = widget.authViewModel.currentUser;
+    if (user == null) return;
+    try {
+      final files = await widget.services.syncService.listBucketBackups();
+      if (!mounted) return;
+      if (files.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No backup JSON files found in Supabase bucket.'),
+          ),
+        );
+        return;
+      }
+
+      final pickedPath = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Select Backup from Supabase Bucket'),
+          children: files
+              .map(
+                (f) => SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, f),
+                  child: Text(f),
+                ),
+              )
+              .toList(),
+        ),
+      );
+      if (pickedPath == null) return;
+
+      final restored = await widget.services.syncService.restoreBackupFromBucket(
+        actor: user,
+        objectPath: pickedPath,
+      );
+      widget.services.notifyDataChanged();
+      await widget.authViewModel.refreshCurrentUser();
+      await _loadCompany();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Restored $restored record(s) from $pickedPath.'),
+            backgroundColor: AppTheme.presentGreen,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Bucket restore failed: $e'),
             backgroundColor: AppTheme.absentRed,
           ),
         );
@@ -528,7 +622,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                     ListTile(
                       leading: const Icon(Icons.sync_outlined),
-                      title: const Text('Sync Offline Queue Now'),
+                      title: const Text('Sync Queue to Supabase Now'),
                       subtitle: Text(
                         widget.services.syncService.lastStatusMessage,
                       ),
@@ -541,6 +635,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           );
                         }
                       },
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.cloud_sync_outlined),
+                      title: const Text('Push & Pull Supabase Data'),
+                      subtitle: Text(
+                        'Bucket: ${_companySettings?.supabaseBucket ?? 'attendence-mark-files'}',
+                      ),
+                      onTap: () async {
+                        final res = await widget.services.syncService
+                            .pullAndSyncSupabase();
+                        widget.services.notifyDataChanged();
+                        await widget.authViewModel.refreshCurrentUser();
+                        await _loadCompany();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(res.message)),
+                          );
+                        }
+                      },
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.cloud_upload_outlined),
+                      title: const Text('Upload Backup to Supabase Bucket'),
+                      subtitle: const Text(
+                        'Save full JSON snapshot in attendence-mark-files',
+                      ),
+                      onTap: _uploadBackupToBucket,
                     ),
                     const Divider(height: 1),
                     ListTile(
@@ -579,6 +702,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         title: const Text('Restore Data from Backup'),
                         subtitle: const Text('Import JSON database backup'),
                         onTap: _restoreBackup,
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.cloud_download_outlined),
+                        title: const Text('Restore from Supabase Bucket'),
+                        subtitle: const Text(
+                          'Pull JSON backup from attendence-mark-files',
+                        ),
+                        onTap: _restoreFromBucket,
                       ),
                       const Divider(height: 1),
                       ListTile(

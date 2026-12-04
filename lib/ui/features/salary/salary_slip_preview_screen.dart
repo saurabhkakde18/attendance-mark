@@ -31,14 +31,24 @@ class SalarySlipPreviewScreen extends StatelessWidget {
     );
     final monthStr =
         '${slip.year}_${slip.month.toString().padLeft(2, '0')}';
+    final fileName = 'SalarySlip_${employee.employeeCode}_$monthStr.pdf';
     final file = await services.pdfService.savePdfToDevice(
       bytes: bytes,
-      fileName: 'SalarySlip_${employee.employeeCode}_$monthStr.pdf',
+      fileName: fileName,
+    );
+    final uploaded = await services.syncService.tryBestEffortBucketUpload(
+      objectPath: 'salary-slips/$fileName',
+      bytes: bytes,
+      contentType: 'application/pdf',
     );
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('PDF saved: ${file.path}'),
+          content: Text(
+            uploaded != null
+                ? 'PDF saved & uploaded to Supabase bucket: $uploaded'
+                : 'PDF saved: ${file.path}',
+          ),
           backgroundColor: AppTheme.presentGreen,
         ),
       );

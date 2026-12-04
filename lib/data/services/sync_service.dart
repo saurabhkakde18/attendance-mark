@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../domain/models/employee.dart';
 import '../repositories/sync_repository.dart';
+import 'supabase_service.dart';
 
 /// Monitors network connectivity and orchestrates offline queue sync + backup file export.
 class SyncService extends ChangeNotifier {
@@ -96,6 +97,107 @@ class SyncService extends ChangeNotifier {
       subject: 'Attendence Mark Database Backup',
     );
     return file;
+  }
+
+  Future<SupabaseConnectionStatus> testSupabaseConnection() {
+    return _syncRepository.testSupabaseConnection();
+  }
+
+  Future<SyncExecutionResult> pushAllToSupabase() async {
+    if (_isSyncing) {
+      return SyncExecutionResult(
+        syncedCount: 0,
+        failedCount: 0,
+        remainingPending: _pendingCount,
+        message: 'Sync already in progress.',
+      );
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final result =
+          await _syncRepository.pushAllLocalToSupabase(isOnline: _isOnline);
+      _pendingCount = result.remainingPending;
+      _lastStatusMessage = result.message;
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SyncExecutionResult> pullAndSyncSupabase() async {
+    if (_isSyncing) {
+      return SyncExecutionResult(
+        syncedCount: 0,
+        failedCount: 0,
+        remainingPending: _pendingCount,
+        message: 'Sync already in progress.',
+      );
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final result =
+          await _syncRepository.pullFromSupabase(isOnline: _isOnline);
+      _pendingCount = result.remainingPending;
+      _lastStatusMessage = result.message;
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String> uploadFileToBucket({
+    required String objectPath,
+    required List<int> bytes,
+    required String contentType,
+  }) {
+    return _syncRepository.uploadFileToBucket(
+      objectPath: objectPath,
+      bytes: bytes,
+      contentType: contentType,
+    );
+  }
+
+  /// Best-effort Storage upload when online; returns `null` if offline or bucket isn't ready yet.
+  Future<String?> tryBestEffortBucketUpload({
+    required String objectPath,
+    required List<int> bytes,
+    required String contentType,
+  }) async {
+    if (!_isOnline) return null;
+    try {
+      return await uploadFileToBucket(
+        objectPath: objectPath,
+        bytes: bytes,
+        contentType: contentType,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String> uploadBackupToBucket({required Employee actor}) async {
+    final path = await _syncRepository.uploadBackupToBucket(actor: actor);
+    _lastStatusMessage = 'Uploaded backup to bucket: $path';
+    notifyListeners();
+    return path;
+  }
+
+  Future<List<String>> listBucketBackups() {
+    return _syncRepository.listBucketFiles(prefix: 'backups');
+  }
+
+  Future<int> restoreBackupFromBucket({
+    required Employee actor,
+    required String objectPath,
+  }) {
+    return _syncRepository.restoreBackupFromBucket(
+      actor: actor,
+      objectPath: objectPath,
+    );
   }
 
   @override

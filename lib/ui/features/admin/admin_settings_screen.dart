@@ -40,7 +40,13 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
   final _companyNameCtrl = TextEditingController();
   final _companyAddrCtrl = TextEditingController();
   final _syncUrlCtrl = TextEditingController();
+  final _supabaseUrlCtrl = TextEditingController();
+  final _supabaseKeyCtrl = TextEditingController();
+  final _supabaseBucketCtrl = TextEditingController();
   final _reminderHoursCtrl = TextEditingController();
+  bool _supabaseBusy = false;
+  String? _supabaseStatusMsg;
+  bool? _supabaseStatusOk;
 
   @override
   void initState() {
@@ -55,6 +61,9 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
     _companyNameCtrl.dispose();
     _companyAddrCtrl.dispose();
     _syncUrlCtrl.dispose();
+    _supabaseUrlCtrl.dispose();
+    _supabaseKeyCtrl.dispose();
+    _supabaseBucketCtrl.dispose();
     _reminderHoursCtrl.dispose();
     super.dispose();
   }
@@ -70,6 +79,9 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
     _companyNameCtrl.text = s.companyName;
     _companyAddrCtrl.text = s.companyAddress;
     _syncUrlCtrl.text = s.syncEndpoint;
+    _supabaseUrlCtrl.text = s.supabaseUrl;
+    _supabaseKeyCtrl.text = s.supabaseAnonKey;
+    _supabaseBucketCtrl.text = s.supabaseBucket;
     _reminderHoursCtrl.text = '${s.outReminderHours}';
     if (!mounted) return;
     setState(() {
@@ -89,12 +101,21 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
       maxWidth: 600,
     );
     if (picked == null) return;
+    final ext = p.extension(picked.path).toLowerCase();
     final dir = await getApplicationDocumentsDirectory();
-    final dest = File(p.join(dir.path, 'company_logo${p.extension(picked.path)}'));
+    final dest = File(p.join(dir.path, 'company_logo$ext'));
     await File(picked.path).copy(dest.path);
     final updated = await widget.services.companyRepository.updateSettings(
       actor: widget.admin,
       updated: s.copyWith(logoPath: dest.path),
+    );
+    final mime = ext == '.png'
+        ? 'image/png'
+        : (ext == '.webp' ? 'image/webp' : 'image/jpeg');
+    await widget.services.syncService.tryBestEffortBucketUpload(
+      objectPath: 'company-logos/company_logo$ext',
+      bytes: await dest.readAsBytes(),
+      contentType: mime,
     );
     widget.services.notifyDataChanged();
     setState(() => _settings = updated);
@@ -109,6 +130,9 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
         companyName: _companyNameCtrl.text.trim(),
         companyAddress: _companyAddrCtrl.text.trim(),
         syncEndpoint: _syncUrlCtrl.text.trim(),
+        supabaseUrl: _supabaseUrlCtrl.text.trim(),
+        supabaseAnonKey: _supabaseKeyCtrl.text.trim(),
+        supabaseBucket: _supabaseBucketCtrl.text.trim(),
         outReminderHours: int.tryParse(_reminderHoursCtrl.text) ?? 10,
       ),
     );
@@ -123,6 +147,92 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
       );
     }
     await _load();
+  }
+
+  Future<void> _runSupabaseAction(Future<void> Function() action) async {
+    if (_supabaseBusy) return;
+    setState(() => _supabaseBusy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _supabaseBusy = false);
+    }
+  }
+
+  Future<void> _testSupabase() async {
+    await _runSupabaseAction(() async {
+      await _saveSupabaseFieldsOnly();
+      final status = await widget.services.syncService.testSupabaseConnection();
+      if (!mounted) return;
+      setState(() {
+        _supabaseStatusOk = status.ok;
+        _supabaseStatusMsg = status.message;
+      });
+    });
+  }
+
+  Future<void> _saveSupabaseFieldsOnly() async {
+    final s = _settings;
+    if (s == null) return;
+    final updated = await widget.services.companyRepository.updateSettings(
+      actor: widget.admin,
+      updated: s.copyWith(
+        supabaseUrl: _supabaseUrlCtrl.text.trim(),
+        supabaseAnonKey: _supabaseKeyCtrl.text.trim(),
+        supabaseBucket: _supabaseBucketCtrl.text.trim(),
+      ),
+    );
+    _settings = updated;
+    widget.services.notifyDataChanged();
+  }
+
+  Future<void> _pushAllSupabase() async {
+    await _runSupabaseAction(() async {
+      await _saveSupabaseFieldsOnly();
+      final res = await widget.services.syncService.pushAllToSupabase();
+      if (!mounted) return;
+      setState(() {
+        _supabaseStatusOk = res.failedCount == 0;
+        _supabaseStatusMsg = res.message;
+      });
+    });
+  }
+
+  Future<void> _pullSupabase() async {
+    await _runSupabaseAction(() async {
+      await _saveSupabaseFieldsOnly();
+      final res = await widget.services.syncService.pullAndSyncSupabase();
+      widget.services.notifyDataChanged();
+      await _load();
+      if (!mounted) return;
+      setState(() {
+        _supabaseStatusOk = res.failedCount == 0;
+        _supabaseStatusMsg = res.message;
+      });
+    });
+  }
+
+  Future<void> _uploadBucketBackup() async {
+    await _runSupabaseAction(() async {
+      await _saveSupabaseFieldsOnly();
+      try {
+        final path = await widget.services.syncService.uploadBackupToBucket(
+          actor: widget.admin,
+        );
+        if (!mounted) return;
+        setState(() {
+          _supabaseStatusOk = true;
+          _supabaseStatusMsg =
+              'Uploaded JSON backup to "${_supabaseBucketCtrl.text.trim()}/$path".';
+        });
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _supabaseStatusOk = false;
+          _supabaseStatusMsg = 'Bucket upload failed: $e';
+        });
+      }
+    });
   }
 
   Future<void> _addHoliday() async {
@@ -352,6 +462,116 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
                 ElevatedButton(
                   onPressed: _saveCompanySettings,
                   child: const Text('Save Settings'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.cloud_done_outlined,
+                        color: AppTheme.navyPrimary),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Supabase Cloud & Storage Bucket',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    if (_supabaseBusy)
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _supabaseUrlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Supabase Project URL',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _supabaseKeyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Supabase Publishable Key',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _supabaseBucketCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Supabase Storage Bucket Name',
+                    hintText: 'attendence-mark-files',
+                  ),
+                ),
+                if (_supabaseStatusMsg != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: (_supabaseStatusOk == true
+                              ? AppTheme.presentGreen
+                              : AppTheme.holidayOrange)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _supabaseStatusOk == true
+                            ? AppTheme.presentGreen
+                            : AppTheme.holidayOrange,
+                      ),
+                    ),
+                    child: Text(
+                      _supabaseStatusMsg!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _supabaseStatusOk == true
+                            ? AppTheme.presentGreen
+                            : AppTheme.holidayOrange,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _supabaseBusy ? null : _testSupabase,
+                      icon: const Icon(Icons.wifi_tethering),
+                      label: const Text('Test Connection'),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _supabaseBusy ? null : _pushAllSupabase,
+                      icon: const Icon(Icons.cloud_upload_outlined),
+                      label: const Text('Push All Data'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _supabaseBusy ? null : _pullSupabase,
+                      icon: const Icon(Icons.cloud_download_outlined),
+                      label: const Text('Pull & Sync'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _supabaseBusy ? null : _uploadBucketBackup,
+                      icon: const Icon(Icons.folder_zip_outlined),
+                      label: const Text('Backup to Bucket'),
+                    ),
+                  ],
                 ),
               ],
             ),

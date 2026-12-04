@@ -11,7 +11,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   /// Opens the production SQLite database on device.
   static Future<AppDatabase> open({String? customPath}) async {
@@ -93,6 +93,17 @@ class AppDatabase {
             "company_address = '402 Tech Park, Bengaluru, Karnataka 560001'",
       );
     }
+    if (oldVersion < 4) {
+      await db.execute(
+        "ALTER TABLE company_settings ADD COLUMN supabase_url TEXT NOT NULL DEFAULT 'https://mnwglrukhxqttxrdftav.supabase.co'",
+      );
+      await db.execute(
+        "ALTER TABLE company_settings ADD COLUMN supabase_anon_key TEXT NOT NULL DEFAULT 'sb_publishable_pmAA3PQ1vEXE3vJAeshIWw_mlVtDtDr'",
+      );
+      await db.execute(
+        "ALTER TABLE company_settings ADD COLUMN supabase_bucket TEXT NOT NULL DEFAULT 'attendence-mark-files'",
+      );
+    }
   }
 
   /// Wipes all user, attendance, leave, salary, holiday, and audit data for a clean start.
@@ -147,6 +158,9 @@ class AppDatabase {
         office_start_minutes INTEGER,
         out_reminder_hours INTEGER NOT NULL DEFAULT 10,
         sync_endpoint TEXT NOT NULL DEFAULT '',
+        supabase_url TEXT NOT NULL DEFAULT 'https://mnwglrukhxqttxrdftav.supabase.co',
+        supabase_anon_key TEXT NOT NULL DEFAULT 'sb_publishable_pmAA3PQ1vEXE3vJAeshIWw_mlVtDtDr',
+        supabase_bucket TEXT NOT NULL DEFAULT 'attendence-mark-files',
         last_synced_at TEXT,
         updated_at TEXT NOT NULL
       )

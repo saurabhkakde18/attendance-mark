@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../data/services/supabase_service.dart';
+
 /// Divisor strategy used when deducting unpaid leave from monthly salary.
 enum PayableDaysMode {
   calendarDays('calendar_days', 'Calendar Days in Month'),
@@ -61,6 +63,9 @@ class CompanySettings {
     this.officeStartMinutes,
     required this.outReminderHours,
     required this.syncEndpoint,
+    this.supabaseUrl = SupabaseConfig.defaultUrl,
+    this.supabaseAnonKey = SupabaseConfig.defaultPublishableKey,
+    this.supabaseBucket = SupabaseConfig.defaultBucket,
     this.lastSyncedAt,
     required this.updatedAt,
   });
@@ -90,8 +95,17 @@ class CompanySettings {
   final int? officeStartMinutes;
   final int outReminderHours;
   final String syncEndpoint;
+  final String supabaseUrl;
+  final String supabaseAnonKey;
+  final String supabaseBucket;
   final DateTime? lastSyncedAt;
   final DateTime updatedAt;
+
+  SupabaseConfig get supabaseConfig => SupabaseConfig(
+        url: supabaseUrl,
+        publishableKey: supabaseAnonKey,
+        bucketName: supabaseBucket,
+      );
 
   factory CompanySettings.defaults() {
     return CompanySettings(
@@ -112,6 +126,9 @@ class CompanySettings {
       officeStartMinutes: null,
       outReminderHours: 10,
       syncEndpoint: '',
+      supabaseUrl: SupabaseConfig.defaultUrl,
+      supabaseAnonKey: SupabaseConfig.defaultPublishableKey,
+      supabaseBucket: SupabaseConfig.defaultBucket,
       updatedAt: DateTime.now(),
     );
   }
@@ -137,6 +154,9 @@ class CompanySettings {
     bool clearOfficeStartMinutes = false,
     int? outReminderHours,
     String? syncEndpoint,
+    String? supabaseUrl,
+    String? supabaseAnonKey,
+    String? supabaseBucket,
     DateTime? lastSyncedAt,
     DateTime? updatedAt,
   }) {
@@ -163,6 +183,9 @@ class CompanySettings {
           : (officeStartMinutes ?? this.officeStartMinutes),
       outReminderHours: outReminderHours ?? this.outReminderHours,
       syncEndpoint: syncEndpoint ?? this.syncEndpoint,
+      supabaseUrl: supabaseUrl ?? this.supabaseUrl,
+      supabaseAnonKey: supabaseAnonKey ?? this.supabaseAnonKey,
+      supabaseBucket: supabaseBucket ?? this.supabaseBucket,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -189,6 +212,9 @@ class CompanySettings {
       'office_start_minutes': officeStartMinutes,
       'out_reminder_hours': outReminderHours,
       'sync_endpoint': syncEndpoint,
+      'supabase_url': supabaseUrl,
+      'supabase_anon_key': supabaseAnonKey,
+      'supabase_bucket': supabaseBucket,
       'last_synced_at': lastSyncedAt?.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
     };
@@ -223,6 +249,12 @@ class CompanySettings {
       officeStartMinutes: map['office_start_minutes'] as int?,
       outReminderHours: (map['out_reminder_hours'] as int?) ?? 10,
       syncEndpoint: (map['sync_endpoint'] as String?) ?? '',
+      supabaseUrl:
+          (map['supabase_url'] as String?) ?? SupabaseConfig.defaultUrl,
+      supabaseAnonKey: (map['supabase_anon_key'] as String?) ??
+          SupabaseConfig.defaultPublishableKey,
+      supabaseBucket:
+          (map['supabase_bucket'] as String?) ?? SupabaseConfig.defaultBucket,
       lastSyncedAt: map['last_synced_at'] != null
           ? DateTime.parse(map['last_synced_at'] as String)
           : null,

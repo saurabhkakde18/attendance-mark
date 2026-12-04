@@ -1,6 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'package:attendence_mark/data/services/supabase_service.dart';
 
 import 'package:attendence_mark/data/database/app_database.dart';
 import 'package:attendence_mark/data/database/sample_data_seeder.dart';
@@ -71,6 +77,18 @@ void main() {
       database: db,
       companyRepository: companyRepo,
       auditRepository: auditRepo,
+      httpClient: MockClient((request) async {
+        if (request.url.path.contains('/rest/v1/')) {
+          if (request.method == 'GET') {
+            return http.Response('[]', 200);
+          }
+          return http.Response('', 201);
+        }
+        if (request.url.path.contains('/storage/v1/')) {
+          return http.Response('[]', 200);
+        }
+        return http.Response('{}', 200);
+      }),
     );
 
     // Verify clean database starts with zero dummy employees
@@ -459,5 +477,114 @@ void main() {
       jsonContent: backupJson,
     );
     expect(restored, greaterThan(3));
+  });
+
+  test('Supabase REST sync, bidirectional pull & Storage bucket uploads work cleanly', () async {
+    final recordedRequests = <http.Request>[];
+    final uploadedObjects = <String, List<int>>{};
+
+    final settings = await companyRepo.getSettings();
+    expect(settings.supabaseUrl, SupabaseConfig.defaultUrl);
+    expect(settings.supabaseAnonKey, SupabaseConfig.defaultPublishableKey);
+    expect(settings.supabaseBucket, SupabaseConfig.defaultBucket);
+
+    final mockedSync = SyncRepository(
+      database: db,
+      companyRepository: companyRepo,
+      auditRepository: auditRepo,
+      httpClient: MockClient((request) async {
+        recordedRequests.add(request);
+        expect(
+          request.headers['apikey'],
+          SupabaseConfig.defaultPublishableKey,
+        );
+
+        final path = request.url.path;
+        if (path.endsWith('/rest/v1/company_settings') && request.method == 'GET') {
+          return http.Response(jsonEncode([settings.toMap()]), 200);
+        }
+        if (path.endsWith('/rest/v1/holidays') && request.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'hol-sync-1',
+                'holiday_date': '2026-10-02',
+                'title': 'Gandhi Jayanti',
+                'description': 'National Holiday',
+                'updated_at': DateTime(2026, 10, 1).toIso8601String(),
+                'sync_status': 'synced',
+              },
+            ]),
+            200,
+          );
+        }
+        if (path.contains('/rest/v1/') && request.method == 'GET') {
+          return http.Response('[]', 200);
+        }
+        if (path.contains('/rest/v1/') &&
+            (request.method == 'POST' || request.method == 'DELETE')) {
+          return http.Response('', 201);
+        }
+        if (path.endsWith(
+              '/storage/v1/object/list/${SupabaseConfig.defaultBucket}',
+            ) &&
+            request.method == 'POST') {
+          return http.Response(
+            jsonEncode([
+              {'id': 'obj-1', 'name': 'attendence_mark_backup_test.json'},
+            ]),
+            200,
+          );
+        }
+        if (path.contains('/storage/v1/object/${SupabaseConfig.defaultBucket}/') &&
+            request.method == 'POST') {
+          uploadedObjects[path] = request.bodyBytes;
+          return http.Response(jsonEncode({'Key': path}), 200);
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+
+    final connStatus = await mockedSync.testSupabaseConnection();
+    expect(connStatus.ok, isTrue);
+    expect(connStatus.tablesReady, isTrue);
+    expect(connStatus.bucketReady, isTrue);
+
+    final pushRes = await mockedSync.syncPending(isOnline: true);
+    expect(pushRes.failedCount, equals(0));
+    expect(pushRes.remainingPending, equals(0));
+    expect(
+      recordedRequests.any(
+        (r) =>
+            r.method == 'POST' &&
+            r.url.path.endsWith('/rest/v1/employees') &&
+            r.url.queryParameters['on_conflict'] == 'id',
+      ),
+      isTrue,
+    );
+
+    final bucketPath = await mockedSync.uploadBackupToBucket(actor: admin);
+    expect(bucketPath, startsWith('backups/attendence_mark_backup_'));
+    expect(
+      uploadedObjects.keys.any(
+        (k) => k.contains('/storage/v1/object/${SupabaseConfig.defaultBucket}/backups/'),
+      ),
+      isTrue,
+    );
+
+    final pdfBucketPath = await mockedSync.uploadFileToBucket(
+      objectPath: 'salary-slips/SalarySlip_EMP900_2026_09.pdf',
+      bytes: const [1, 2, 3, 4],
+      contentType: 'application/pdf',
+    );
+    expect(pdfBucketPath, 'salary-slips/SalarySlip_EMP900_2026_09.pdf');
+
+    final listed = await mockedSync.listBucketFiles(prefix: 'backups');
+    expect(listed, contains('backups/attendence_mark_backup_test.json'));
+
+    final pullRes = await mockedSync.pullFromSupabase(isOnline: true);
+    expect(pullRes.failedCount, equals(0));
+    final holidays = await companyRepo.getHolidays();
+    expect(holidays.any((h) => h.title == 'Gandhi Jayanti'), isTrue);
   });
 }
